@@ -1,0 +1,29 @@
+{
+  "name": "cursor-lessons-framework",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "A Model Context Protocol (MCP) server for managing shared lesson libraries",
+  "bin": {
+    "cursor-lessons": "./build/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node build/index.js",
+    "dev": "tsc && node build/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "fuse.js": "^7.0.0",
+    "gray-matter": "^4.0.3",
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@vitest/coverage-v8": "^4.0.17",
+    "typescript": "^5.3.0",
+    "vitest": "^1.0.0"
+  }
+}

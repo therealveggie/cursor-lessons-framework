@@ -1,0 +1,71 @@
+{
+  "version": "1.0",
+  "hierarchy": {
+    "repo": {
+      "values": ["scaleapi", "scale-cursor-lessons"],
+      "required": false,
+      "allowDynamic": true
+    },
+    "product": {
+      "values": ["remotasks", "outlier", "corp", "scale-platform"],
+      "required": false,
+      "allowDynamic": true
+    },
+    "flow": {
+      "values": [
+        "performance-optimization",
+        "data-processing",
+        "workflow-orchestration",
+        "local-development",
+        "debugging"
+      ],
+      "required": false,
+      "allowDynamic": true
+    },
+    "component": {
+      "values": [
+        "react",
+        "database",
+        "typescript",
+        "debugging",
+        "temporal",
+        "api"
+      ],
+      "required": true,
+      "allowDynamic": true
+    },
+    "technology": {
+      "values": [
+        "react",
+        "javascript",
+        "mongodb",
+        "typescript",
+        "temporal",
+        "nodejs"
+      ],
+      "required": false,
+      "allowDynamic": true
+    },
+    "type": {
+      "values": [
+        "pattern",
+        "concept",
+        "personal-trick",
+        "experiment",
+        "temporary"
+      ],
+      "required": false,
+      "allowDynamic": true
+    }
+  },
+  "relationships": {
+    "performance-optimization": {
+      "commonFlows": ["caching", "memoization"],
+      "commonComponents": ["react", "database"]
+    },
+    "data-processing": {
+      "commonFlows": ["aggregation", "transformation"],
+      "commonComponents": ["database", "api"]
+    }
+  }
+}

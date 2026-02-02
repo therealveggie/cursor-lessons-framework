@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+
+# Build output
+build/
+dist/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+*.pth
+
+# Runtime data
+pids
+*.pid
+*.seed
+*.pid.lock
+
+# Environment variables
+.env
+.env.local
+*.env
+.env.*
+*.envrc
+frontend/.npmrc
+local*.yaml
+
+# IDE
+.vscode/
+**/.idea
+.idea/
+*.iml
+*.swp
+*.swo
+*.code-workspace
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Testing
+coverage/
+
+# Temporary files
+*.tmp
+.temp/
+tmp/
+
+# Filesystem databases
+dump.rdb
+*.sqlite
+*.db
+
+# Private lessons and generated index
+lessons-private/
+index.json
