@@ -1,5 +1,103 @@
 {
-  "tags": {},
-  "hierarchy": {},
-  "aliases": {}
+  "version": "1.1",
+  "hierarchy": {
+    "repo": {
+      "values": ["scaleapi"],
+      "required": true,
+      "description": "Repository this lesson belongs to"
+    },
+    "team": {
+      "values": ["data-quality", "platform", "mle", "infra"],
+      "required": false,
+      "allowDynamic": true,
+      "description": "Team that owns this lesson"
+    },
+    "product": {
+      "values": [
+        "outlier",
+        "corp",
+        "remotasks",
+        "customer-dashboard",
+        "genai-ops-hub"
+      ],
+      "required": true,
+      "description": "Product or platform this lesson applies to"
+    },
+    "flow": {
+      "values": [
+        "task-completion",
+        "task-assignment",
+        "pipeline-execution",
+        "user-authentication",
+        "project-creation",
+        "task-creation"
+      ],
+      "required": false,
+      "allowDynamic": true,
+      "description": "User flow or business process"
+    },
+    "component": {
+      "values": [
+        "completion-endpoint",
+        "queue",
+        "pipeline-nodes",
+        "temporal-workflows",
+        "database",
+        "frontend",
+        "backend",
+        "copilot",
+        "data-quality",
+        "pass-at-k",
+        "qc-events-table",
+        "qc-metrics",
+        "mle"
+      ],
+      "required": false,
+      "allowDynamic": true,
+      "description": "System component or area"
+    },
+    "technology": {
+      "values": [
+        "mongodb",
+        "temporal",
+        "react",
+        "typescript",
+        "node",
+        "redis",
+        "postgres",
+        "python"
+      ],
+      "required": false,
+      "allowDynamic": true,
+      "description": "Technology or framework"
+    },
+    "type": {
+      "values": [
+        "performance",
+        "debugging",
+        "architecture",
+        "pattern",
+        "how-to",
+        "guide",
+        "testing"
+      ],
+      "required": false,
+      "allowDynamic": false,
+      "description": "Type of lesson (fixed list)"
+    }
+  },
+  "valueHierarchy": {
+    "data-quality": ["pass-at-k", "qc-events-table", "copilot", "qc-metrics"],
+    "backend": ["completion-endpoint", "queue", "pipeline-nodes", "temporal-workflows", "database"]
+  },
+  "relationships": {
+    "product:outlier": {
+      "commonFlows": ["task-completion", "task-assignment"],
+      "commonComponents": ["queue", "completion-endpoint"]
+    },
+    "product:corp": {
+      "commonFlows": ["project-creation", "user-management"],
+      "commonComponents": ["project-manager", "user-admin"]
+    }
+  }
 }

@@ -52,6 +52,11 @@ dump.rdb
 *.sqlite
 *.db
 
-# Private lessons and generated index
+# Private lessons, observations, and generated files
 lessons-private/
+observations/
 index.json
+INDEX.md
+*.db-wal
+*.db-shm
+package-lock.json

@@ -7,18 +7,19 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { IndexBuilder } from './indexer/builder.js';
 import { LessonSearcher } from './indexer/searcher.js';
-import { LessonIndex } from './types.js';
 import { searchLessons, getLesson, listTags } from './tools/search.js';
 import { suggestLessons, formatSuggestions } from './tools/suggest.js';
 import { promoteLesson, PromoteOptions } from './tools/promote.js';
 import { createLesson, updateLesson, CreateLessonArgs } from './tools/create.js';
+import { closeDatabase } from './db/index.js';
+import { generateIndexMd, generateObservationsIndex } from './obsidian/index-generator.js';
 
 export class LessonMCPServer {
   private server: Server;
   private baseDir: string;
   private indexBuilder: IndexBuilder;
-  private index: LessonIndex | null = null;
   private searcher: LessonSearcher | null = null;
+  private indexReady: boolean = false;
 
   constructor(baseDir: string) {
     this.baseDir = baseDir;
@@ -27,7 +28,7 @@ export class LessonMCPServer {
     this.server = new Server(
       {
         name: 'lesson-mcp-server',
-        version: '1.0.0',
+        version: '2.0.0',
       },
       {
         capabilities: {
@@ -39,35 +40,48 @@ export class LessonMCPServer {
     this.setupHandlers();
   }
 
-  /**
-   * Setup MCP request handlers
-   */
   private setupHandlers(): void {
-    // List available tools
     this.server.setRequestHandler(ListToolsRequestSchema, async () => {
       return {
         tools: this.getToolDefinitions(),
       };
     });
 
-    // Handle tool calls
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const { name, arguments: args } = request.params;
 
-      // Lazy load index on first tool call
       await this.ensureIndexLoaded();
 
       try {
         switch (name) {
-          case 'search_lessons':
+          case 'search_lessons': {
+            const searchArgs = args || {};
+            // Use semantic search when a query is provided and embeddings exist
+            let results;
+            if (searchArgs.query) {
+              const semanticResults = await this.searcher!.searchSemantic(searchArgs as any);
+              results = semanticResults.map(r => this.searcher!['rowToLesson'](r.entry));
+            } else {
+              results = this.searcher!.search(searchArgs as any);
+            }
+            const { includeContent = false } = searchArgs as any;
+            let output = `# Search Results (${results.length} found)\n\n`;
+            results.forEach((lesson: any, index: number) => {
+              output += `## ${index + 1}. ${lesson.title}\n\n`;
+              output += `**ID:** ${lesson.id}\n`;
+              output += `**Visibility:** ${lesson.visibility}\n`;
+              output += `**Path:** ${lesson.sourcePath}\n`;
+              output += `**Tags:** ${JSON.stringify(lesson.tags, null, 2)}\n`;
+              output += `**Relevance:** ${lesson.relevance}\n`;
+              output += `**Updated:** ${lesson.updated}\n`;
+              if (lesson.summary) output += `**Summary:** ${lesson.summary}\n`;
+              if (includeContent) output += `\n### Content\n\n${lesson.content}\n`;
+              output += '\n---\n\n';
+            });
             return {
-              content: [
-                {
-                  type: 'text',
-                  text: searchLessons(args || {}, this.searcher!),
-                },
-              ],
+              content: [{ type: 'text', text: output }],
             };
+          }
 
           case 'get_lesson':
             if (!args || !args.lessonId) {
@@ -87,7 +101,7 @@ export class LessonMCPServer {
               content: [
                 {
                   type: 'text',
-                  text: listTags(this.searcher!),
+                  text: await listTags(this.searcher!, this.baseDir),
                 },
               ],
             };
@@ -129,7 +143,6 @@ export class LessonMCPServer {
               this.baseDir
             );
 
-            // Rebuild index after promotion
             await this.rebuildIndex();
 
             let resultText = `# Promotion Result\n\n`;
@@ -177,9 +190,8 @@ export class LessonMCPServer {
               category: args.category as string | undefined,
             };
 
-            const createResult = await createLesson(createArgs, this.baseDir);
+            const createResult = await createLesson(createArgs, this.baseDir, this.searcher!);
 
-            // Rebuild index after creation
             if (createResult.success) {
               await this.rebuildIndex();
             }
@@ -206,7 +218,6 @@ export class LessonMCPServer {
               this.searcher!
             );
 
-            // Rebuild index after update
             if (updateResult.success) {
               await this.rebuildIndex();
             }
@@ -220,16 +231,88 @@ export class LessonMCPServer {
               ],
             };
 
-          case 'rebuild_index':
+          case 'add_tags': {
+            if (!args || !args.entryId || !args.tags) {
+              throw new Error('Missing required fields: entryId, tags');
+            }
+
+            const entry = this.searcher!.getById(args.entryId as string);
+            if (!entry) {
+              throw new Error(`Entry "${args.entryId}" not found`);
+            }
+
+            // Read and update the file
+            const fileContent = await import('fs/promises').then(f => f.readFile(entry.sourcePath, 'utf-8'));
+            const parsed = (await import('gray-matter')).default(fileContent);
+
+            // Merge new tags with existing
+            const newTags = args.tags as Record<string, string | string[]>;
+            const existingTags = parsed.data.tags || {};
+            for (const [category, values] of Object.entries(newTags)) {
+              const newValues = Array.isArray(values) ? values : [values];
+              const existing = existingTags[category];
+              if (existing) {
+                const existingArr = Array.isArray(existing) ? existing : [existing];
+                existingTags[category] = [...new Set([...existingArr, ...newValues])];
+              } else {
+                existingTags[category] = values;
+              }
+            }
+            parsed.data.tags = existingTags;
+            parsed.data.updated = new Date().toISOString();
+
+            // Recompute obsidian_tags
+            const { loadTaxonomy, computeObsidianTags } = await import('./utils/taxonomy.js');
+            const taxonomy = await loadTaxonomy(this.baseDir);
+            parsed.data.obsidian_tags = computeObsidianTags(existingTags, taxonomy?.valueHierarchy ?? {});
+
+            const updated = (await import('gray-matter')).default.stringify(parsed.content, parsed.data);
+            await import('fs/promises').then(f => f.writeFile(entry.sourcePath, updated, 'utf-8'));
+
             await this.rebuildIndex();
+
+            return {
+              content: [{
+                type: 'text',
+                text: `Tags updated for "${entry.title}". Added: ${JSON.stringify(newTags)}`,
+              }],
+            };
+          }
+
+          case 'suggest_related': {
+            if (!args || !args.entryId) {
+              throw new Error('entryId is required');
+            }
+
+            const related = await this.searcher!.findSimilar(args.entryId as string, (args.maxResults as number) || 5);
+
+            if (related.length === 0) {
+              return {
+                content: [{ type: 'text', text: 'No related entries found.' }],
+              };
+            }
+
+            let output = `# Related Entries for "${args.entryId}"\n\n`;
+            for (const r of related) {
+              output += `- **${r.entry.title}** (${(r.score * 100).toFixed(0)}% similar) — ID: ${r.entry.id}\n`;
+            }
+
+            return {
+              content: [{ type: 'text', text: output }],
+            };
+          }
+
+          case 'rebuild_index': {
+            const stats = await this.rebuildIndex();
             return {
               content: [
                 {
                   type: 'text',
-                  text: `Index rebuilt successfully. ${this.index!.lessons.length} lessons indexed.`,
+                  text: `Index rebuilt successfully. ${stats.totalEntries} entries indexed (${stats.lessonCount} lessons, ${stats.observationCount} observations).`,
                 },
               ],
             };
+          }
 
           default:
             throw new Error(`Unknown tool: ${name}`);
@@ -249,9 +332,6 @@ export class LessonMCPServer {
     });
   }
 
-  /**
-   * Define available tools
-   */
   private getToolDefinitions(): Tool[] {
     return [
       {
@@ -263,7 +343,7 @@ export class LessonMCPServer {
           properties: {
             query: {
               type: 'string',
-              description: 'Search query (fuzzy match on title, tags, ID)',
+              description: 'Search query (full-text search on title and content)',
             },
             tags: {
               type: 'array',
@@ -422,8 +502,44 @@ export class LessonMCPServer {
         },
       },
       {
+        name: 'add_tags',
+        description: 'Add business context tags to an existing entry. Tags are merged with existing ones.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            entryId: {
+              type: 'string',
+              description: 'Entry ID to add tags to',
+            },
+            tags: {
+              type: 'object',
+              description: 'Tags to add (e.g., { "component": ["auth"], "type": "debugging" })',
+            },
+          },
+          required: ['entryId', 'tags'],
+        },
+      },
+      {
+        name: 'suggest_related',
+        description: 'Find entries related to a given entry using embedding similarity.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            entryId: {
+              type: 'string',
+              description: 'Entry ID to find related entries for',
+            },
+            maxResults: {
+              type: 'number',
+              description: 'Maximum number of related entries (default: 5)',
+            },
+          },
+          required: ['entryId'],
+        },
+      },
+      {
         name: 'rebuild_index',
-        description: 'Rebuild the lesson index after manual changes to lesson files.',
+        description: 'Rebuild the SQLite index from markdown files and recompute embeddings.',
         inputSchema: {
           type: 'object',
           properties: {},
@@ -432,34 +548,34 @@ export class LessonMCPServer {
     ];
   }
 
-  /**
-   * Ensure index is loaded (lazy loading)
-   */
   private async ensureIndexLoaded(): Promise<void> {
-    if (!this.index) {
-      console.log('Loading lesson index...');
-      this.index = await this.indexBuilder.buildIndex();
-      this.searcher = new LessonSearcher(this.index);
-      console.log(`Indexed ${this.index.lessons.length} lessons`);
+    if (!this.indexReady) {
+      console.error('Building initial index...');
+      await this.indexBuilder.buildIndex();
+      this.searcher = new LessonSearcher(this.baseDir);
+      this.indexReady = true;
     }
   }
 
-  /**
-   * Rebuild the index (refresh after changes)
-   */
-  async rebuildIndex(): Promise<void> {
-    console.log('Rebuilding lesson index...');
-    this.index = await this.indexBuilder.buildIndex();
-    this.searcher = new LessonSearcher(this.index);
-    console.log(`Index rebuilt: ${this.index.lessons.length} lessons`);
+  async rebuildIndex() {
+    console.error('Rebuilding index...');
+    const stats = await this.indexBuilder.buildIndex();
+    this.searcher = new LessonSearcher(this.baseDir);
+
+    // Regenerate Obsidian indexes
+    try {
+      await generateIndexMd(this.baseDir);
+      await generateObservationsIndex(this.baseDir);
+    } catch (error) {
+      console.error('Failed to generate Obsidian indexes:', error);
+    }
+
+    return stats;
   }
 
-  /**
-   * Start the MCP server
-   */
   async start(): Promise<void> {
     const transport = new StdioServerTransport();
     await this.server.connect(transport);
-    console.error('Lesson MCP Server running on stdio');
+    console.error('Lesson MCP Server v2.0 running on stdio (SQLite-backed)');
   }
 }

@@ -150,8 +150,8 @@ export async function updateLessonWithValidation(
     // Build index to find lesson
     const baseDir = process.cwd() + '/../scaleapi/.claude';
     const builder = new IndexBuilder(baseDir);
-    const index = await builder.buildIndex();
-    const searcher = new LessonSearcher(index);
+    await builder.buildIndex();
+    const searcher = new LessonSearcher(baseDir);
 
     // Check if lesson exists
     const lesson = searcher.getById(args.lessonId);
@@ -203,8 +203,8 @@ export async function mergeLessonsWithValidation(
     // Build index
     const baseDir = process.cwd() + '/../scaleapi/.claude';
     const builder = new IndexBuilder(baseDir);
-    const index = await builder.buildIndex();
-    const searcher = new LessonSearcher(index);
+    await builder.buildIndex();
+    const searcher = new LessonSearcher(baseDir);
 
     // Validate tags
     const taxonomy = await loadTagTaxonomy();
@@ -267,8 +267,8 @@ export async function splitLessonWithValidation(
     // Build index
     const baseDir = process.cwd() + '/../scaleapi/.claude';
     const builder = new IndexBuilder(baseDir);
-    const index = await builder.buildIndex();
-    const searcher = new LessonSearcher(index);
+    await builder.buildIndex();
+    const searcher = new LessonSearcher(baseDir);
 
     // Validate all section tags
     const taxonomy = await loadTagTaxonomy();
@@ -332,8 +332,8 @@ export async function getLessonInfo(lessonId: string): Promise<{
     // Build index
     const baseDir = process.cwd() + '/../scaleapi/.claude';
     const builder = new IndexBuilder(baseDir);
-    const index = await builder.buildIndex();
-    const searcher = new LessonSearcher(index);
+    await builder.buildIndex();
+    const searcher = new LessonSearcher(baseDir);
 
     const stats = getLessonStats(lessonId, searcher);
 

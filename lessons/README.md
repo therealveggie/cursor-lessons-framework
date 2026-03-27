@@ -1,42 +1,72 @@
-# Lessons Directory
+# Scale Lessons Library
 
-This directory contains shared, git-tracked lessons organized by primary tag/category.
+This directory contains shared lessons learned by the Scale team using Claude Code.
 
 ## Structure
 
-Lessons are organized in subdirectories based on their primary tag (first tag in the lesson metadata):
+Lessons are organized by their **primary tag** (first component tag):
+- `copilot/` - Lessons primarily about Copilot
+- `data-quality/` - Lessons primarily about data quality
+- `performance/` - Lessons primarily about performance
+- `database/` - Lessons primarily about database operations
+- etc.
 
-```
-lessons/
-├── tag-taxonomy.json       # Hierarchical tag definitions
-├── README.md              # This file
-└── [category]/            # Category folders (e.g., frontend/, backend/, etc.)
-    └── lesson-name.md     # Individual lesson files
-```
+**Note:** All lessons are searchable by ALL their tags, not just the primary one. The directory is just for organization.
 
 ## Lesson Format
-
-Each lesson is a markdown file with YAML frontmatter:
 
 ```markdown
 ---
 id: unique-lesson-id
-title: Lesson Title
-tags: [primary-tag, secondary-tag, ...]
+title: Descriptive Lesson Title
+repo: scaleapi
+product: outlier
+component: [primary-tag, secondary-tag, ...]
+technology: [mongodb, react, ...]
+type: [performance, debugging, ...]
+created: 2026-01-20
+updated: 2026-01-20
+relevance: high
+tokens: 850
 ---
 
-# Lesson Content
+## Context
+When does this lesson apply?
 
-Your lesson content here...
+## Problem
+What issue were you solving?
+
+## Solution
+How did you solve it?
+
+## Code Examples
+[Optional - only if essential]
+
+## Related
+- Links to other lessons
 ```
 
 ## Adding Lessons
 
-Use the MCP tools to create and manage lessons:
-- `create_lesson` - Create a new lesson
-- `manage_lesson` - Intelligently create/update/merge/split
-- `promote_lesson` - Promote from private to shared
+Lessons are created automatically by Claude Code when you solve problems. Just say:
+- "Document this as a lesson"
+- "Should we add this to our lessons?"
 
-## Tag Taxonomy
+Claude Code will handle tag proposal, categorization, and file creation.
 
-Edit `tag-taxonomy.json` to define your hierarchical tag structure and relationships.
+## Promoting Private Lessons
+
+Private lessons (experiments, local configs) are stored in `lessons-private/` (gitignored).
+
+To share them with the team:
+- "Promote [lesson-name] to public"
+
+Claude Code will review, clean, and create a PR automatically.
+
+## Searching
+
+Use Claude Code's MCP tools or just ask:
+- "Search for lessons about MongoDB performance"
+- "Do we have any lessons about pipeline debugging?"
+
+All lessons are indexed and searchable.

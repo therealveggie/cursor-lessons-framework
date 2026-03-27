@@ -1,5 +1,6 @@
 import { SearchOptions } from '../types.js';
 import { LessonSearcher } from '../indexer/searcher.js';
+import { loadTaxonomy } from '../utils/taxonomy.js';
 
 export interface SearchArgs {
   query?: string;
@@ -99,48 +100,44 @@ export function getLesson(lessonId: string, searcher: LessonSearcher): string {
 }
 
 /**
- * List all available tags
+ * List all available tags, showing the value hierarchy as a tree.
  */
-export function listTags(searcher: LessonSearcher): string {
+export async function listTags(searcher: LessonSearcher, baseDir?: string): Promise<string> {
   const tags = searcher.getAllTags();
 
   if (tags.length === 0) {
     return 'No tags found in the lesson index.';
   }
 
-  // Group tags by category (prefix before the first dot or colon)
-  const tagsByCategory: Record<string, string[]> = {};
+  // Load taxonomy for hierarchy info
+  const taxonomy = baseDir ? await loadTaxonomy(baseDir) : null;
+  const valueHierarchy = taxonomy?.valueHierarchy ?? {};
 
-  tags.forEach(tag => {
-    // Try to detect category from tag structure
-    const match = tag.match(/^([^.:]+)[.:](.+)$/);
-    if (match) {
-      const category = match[1];
-      if (!tagsByCategory[category]) {
-        tagsByCategory[category] = [];
-      }
-      tagsByCategory[category].push(tag);
-    } else {
-      // No category detected, put in 'other'
-      if (!tagsByCategory['other']) {
-        tagsByCategory['other'] = [];
-      }
-      tagsByCategory['other'].push(tag);
-    }
-  });
+  // Get tag counts from SQLite
+  const tagCounts = searcher.getTagCounts();
+
+  // Identify which tags are children in the hierarchy
+  const allChildren = new Set(Object.values(valueHierarchy).flat());
 
   let output = `# Available Tags (${tags.length} total)\n\n`;
 
-  // Sort categories
-  const categories = Object.keys(tagsByCategory).sort();
-
-  categories.forEach(category => {
-    output += `## ${category}\n\n`;
-    tagsByCategory[category].sort().forEach(tag => {
+  if (Object.keys(valueHierarchy).length > 0) {
+    output += `## Hierarchy\n\n`;
+    const topLevel = tags.filter(tag => !allChildren.has(tag)).sort();
+    topLevel.forEach(tag => {
+      const count = tagCounts[tag] ?? 0;
+      output += `- **${tag}** (${count} lessons)\n`;
+      const children = (valueHierarchy[tag] || []).filter(c => tags.includes(c));
+      children.forEach(child => {
+        const childCount = tagCounts[child] ?? 0;
+        output += `  - ${child} (${childCount} lessons)\n`;
+      });
+    });
+  } else {
+    tags.sort().forEach(tag => {
       output += `- ${tag}\n`;
     });
-    output += '\n';
-  });
+  }
 
   return output;
 }

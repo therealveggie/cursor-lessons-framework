@@ -3,6 +3,10 @@ import path from 'path';
 import matter from 'gray-matter';
 import { Lesson } from '../types.js';
 import { detectCategory, sanitizeDirectoryName } from '../utils/category.js';
+import { loadTaxonomy, computeObsidianTags } from '../utils/taxonomy.js';
+import { LessonSearcher } from '../indexer/searcher.js';
+import { embed, cosineSimilarity, bufferToEmbedding } from '../embeddings/provider.js';
+import { getDatabase } from '../db/index.js';
 
 export interface CreateLessonArgs {
   id: string;
@@ -11,13 +15,100 @@ export interface CreateLessonArgs {
   tags: Record<string, string | string[]>;
   visibility: 'shared' | 'private';
   relevance?: 'high' | 'medium' | 'low';
-  category?: string; // Optional override
+  category?: string;
+}
+
+export interface DedupResult {
+  isDuplicate: boolean;
+  similarEntries: Array<{ id: string; title: string; similarity: number }>;
+  warning?: string;
+}
+
+/**
+ * Check for duplicate/similar entries by embedding similarity.
+ */
+export async function checkDedup(
+  content: string,
+  title: string,
+  baseDir: string
+): Promise<DedupResult> {
+  const db = getDatabase(baseDir);
+
+  const textToEmbed = `${title}\n\n${content}`.slice(0, 4000);
+  let queryEmbedding: Float32Array;
+  try {
+    queryEmbedding = await embed(textToEmbed);
+  } catch {
+    return { isDuplicate: false, similarEntries: [] };
+  }
+
+  const rows = db.prepare(`
+    SELECT e.id, e.title, emb.embedding
+    FROM embeddings emb
+    JOIN entries e ON e.id = emb.entry_id
+  `).all() as { id: string; title: string; embedding: Buffer }[];
+
+  const similar: Array<{ id: string; title: string; similarity: number }> = [];
+
+  for (const row of rows) {
+    const entryEmbedding = bufferToEmbedding(row.embedding);
+    const similarity = cosineSimilarity(queryEmbedding, entryEmbedding);
+    if (similarity > 0.5) {
+      similar.push({ id: row.id, title: row.title, similarity });
+    }
+  }
+
+  similar.sort((a, b) => b.similarity - a.similarity);
+
+  const isDuplicate = similar.length > 0 && similar[0].similarity > 0.85;
+  const warning = isDuplicate
+    ? `Very similar entry exists: "${similar[0].title}" (${(similar[0].similarity * 100).toFixed(0)}% similar). Consider updating it instead.`
+    : similar.length > 0
+      ? `Related entries found: ${similar.slice(0, 3).map(s => `"${s.title}" (${(s.similarity * 100).toFixed(0)}%)`).join(', ')}`
+      : undefined;
+
+  return { isDuplicate, similarEntries: similar.slice(0, 5), warning };
+}
+
+/**
+ * Add related [[wikilinks]] to an existing entry's frontmatter.
+ */
+async function addRelatedLinks(
+  filePath: string,
+  relatedIds: string[]
+): Promise<void> {
+  const fileContent = await fs.readFile(filePath, 'utf-8');
+  const parsed = matter(fileContent);
+
+  const existingRelated: string[] = parsed.data.related || [];
+  const newRelated = new Set(existingRelated);
+
+  for (const id of relatedIds) {
+    newRelated.add(`[[${id}]]`);
+  }
+
+  parsed.data.related = [...newRelated];
+  const updated = matter.stringify(parsed.content, parsed.data);
+  await fs.writeFile(filePath, updated, 'utf-8');
 }
 
 export async function createLesson(
   args: CreateLessonArgs,
-  baseDir: string
-): Promise<{ success: boolean; path: string; message: string }> {
+  baseDir: string,
+  searcher?: LessonSearcher
+): Promise<{ success: boolean; path: string; message: string; dedup?: DedupResult }> {
+
+  // Run dedup check
+  const dedup = await checkDedup(args.content, args.title, baseDir);
+
+  if (dedup.isDuplicate) {
+    return {
+      success: false,
+      path: '',
+      message: dedup.warning || 'Duplicate entry detected.',
+      dedup,
+    };
+  }
 
   // Build lesson object
   const lesson: Partial<Lesson> = {
@@ -38,10 +129,8 @@ export async function createLesson(
   const visibilityDir = args.visibility === 'private' ? 'lessons-private' : 'lessons';
   const targetDir = path.join(baseDir, visibilityDir, category);
 
-  // Ensure directory exists
   await fs.mkdir(targetDir, { recursive: true });
 
-  // Create file path
   const filename = `${sanitizeDirectoryName(args.id)}.md`;
   const filePath = path.join(targetDir, filename);
 
@@ -51,33 +140,72 @@ export async function createLesson(
     return {
       success: false,
       path: filePath,
-      message: `Lesson "${args.id}" already exists at ${filePath}. Use update_lesson to modify it.`
+      message: `Lesson "${args.id}" already exists at ${filePath}. Use update_lesson to modify it.`,
     };
   } catch {
-    // File doesn't exist, proceed with creation
+    // File doesn't exist, proceed
   }
 
+  // Compute obsidian_tags
+  const taxonomy = await loadTaxonomy(baseDir);
+  const obsidian_tags = computeObsidianTags(args.tags, taxonomy?.valueHierarchy ?? {});
+
+  // Compute related entries from dedup results
+  const relatedIds = dedup.similarEntries
+    .filter(s => s.similarity > 0.5)
+    .map(s => s.id);
+
   // Format frontmatter
-  const frontmatter = {
+  const frontmatter: Record<string, any> = {
     id: lesson.id,
     title: lesson.title,
-    ...lesson.tags,
+    type: 'lesson',
+    tags: lesson.tags,
+    obsidian_tags,
     created: lesson.created,
     updated: lesson.updated,
     relevance: lesson.relevance,
     tokens: lesson.tokens,
   };
 
+  // Add related links if similar entries found
+  if (relatedIds.length > 0) {
+    frontmatter.related = relatedIds.map(id => `[[${id}]]`);
+  }
+
   // Write file
   const fileContent = matter.stringify(args.content, frontmatter);
   await fs.writeFile(filePath, fileContent, 'utf-8');
 
+  // Add backlinks to related entries (bidirectional)
+  for (const relatedEntry of dedup.similarEntries.filter(s => s.similarity > 0.5)) {
+    if (searcher) {
+      const related = searcher.getById(relatedEntry.id);
+      if (related?.sourcePath) {
+        try {
+          await addRelatedLinks(related.sourcePath, [args.id]);
+        } catch (error) {
+          console.error(`Failed to add backlink to ${relatedEntry.id}:`, error);
+        }
+      }
+    }
+  }
+
   const relativePath = filePath.replace(baseDir + '/', '');
+
+  let message = `Lesson created successfully at ${relativePath}`;
+  if (dedup.warning) {
+    message += `\n\n${dedup.warning}`;
+  }
+  if (relatedIds.length > 0) {
+    message += `\n\nLinked to ${relatedIds.length} related entries: ${relatedIds.join(', ')}`;
+  }
 
   return {
     success: true,
     path: relativePath,
-    message: `Lesson created successfully at ${relativePath}`
+    message,
+    dedup,
   };
 }
 
@@ -89,7 +217,6 @@ export async function updateLesson(
   searcher: any
 ): Promise<{ success: boolean; path: string; message: string }> {
 
-  // Find the lesson
   const lessons = searcher.searchAll({ query: lessonId });
   const lesson = lessons.find((l: Lesson) => l.id === lessonId);
 
@@ -101,11 +228,9 @@ export async function updateLesson(
     };
   }
 
-  // Read existing file
   const fileContent = await fs.readFile(lesson.sourcePath, 'utf-8');
   const parsed = matter(fileContent);
 
-  // Update content based on type
   let updatedContent: string;
   switch (updateType) {
     case 'append':
@@ -119,14 +244,12 @@ export async function updateLesson(
       break;
   }
 
-  // Update metadata
   const updatedFrontmatter = {
     ...parsed.data,
     updated: new Date().toISOString(),
     tokens: Math.ceil(updatedContent.length / 4),
   };
 
-  // Write updated file
   const updated = matter.stringify(updatedContent, updatedFrontmatter);
   await fs.writeFile(lesson.sourcePath, updated, 'utf-8');
 
